@@ -128,6 +128,7 @@ class PaystackInitiateView(APIView):
             "authorization_url": pp.authorization_url,
         }, status=201)
 
+
 class WalletView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -150,6 +151,7 @@ class WalletView(APIView):
                 "client": {"available": str(cw.available_balance)},
             })
         return Response({"error": ["Unknown role"]}, status=400)
+
 
 @method_decorator(csrf_exempt, name="dispatch")
 class PaystackWebhookView(APIView):
@@ -208,3 +210,72 @@ class PaystackWebhookView(APIView):
         pp.save(update_fields=["status", "resolved_at"])
 
         return Response({"ok": True})
+
+
+class TransactionsView(APIView):
+    """
+    GET /api/payouts/transactions/
+    Returns a unified money timeline for the current user.
+    Each row: {kind, amount, status, description, reference, created_at}
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from ledger.models import Wallet, Transaction
+
+        user = request.user
+        wallets = Wallet.objects.filter(owner=user).values_list("id", flat=True)
+
+        # Map internal transaction types → friendly kinds
+        KIND_MAP = {
+            Transaction.Type.DEPOSIT: "deposit",
+            Transaction.Type.ESCROW_RELEASE: "earning",
+            Transaction.Type.WITHDRAWAL: "withdrawal",
+            Transaction.Type.WITHDRAWAL_REFUND: "refund",
+            Transaction.Type.PASS_PURCHASE: "pass_purchase",
+            Transaction.Type.PASS_DEDUCT: "bid_fee",
+            Transaction.Type.PASS_REFUND: "refund",
+            Transaction.Type.ESCROW_REFUND: "refund",
+            Transaction.Type.PLATFORM_FEE: "fee",
+            Transaction.Type.ADJUSTMENT: "adjustment",
+            Transaction.Type.ESCROW_HOLD: "escrow",
+            Transaction.Type.PENDING_TO_AVAILABLE: "settlement",
+        }
+
+        DESCRIPTION_MAP = {
+            "deposit": "Wallet deposit",
+            "earning": "Job payment",
+            "withdrawal": "Withdrawal to M-Pesa",
+            "refund": "Refund",
+            "pass_purchase": "Passes purchased",
+            "bid_fee": "Bid pass fee",
+            "fee": "Platform fee",
+            "adjustment": "Adjustment",
+            "escrow": "Escrow hold",
+            "settlement": "Available balance release",
+        }
+
+        qs = (
+            Transaction.objects
+            .filter(wallet_id__in=wallets)
+            .order_by("-created_at")[:200]
+        )
+
+        rows = []
+        for t in qs:
+            kind = KIND_MAP.get(t.type, "adjustment")
+            # Amounts are signed — show absolute, use sign in description
+            rows.append({
+                "id": str(t.id),
+                "kind": kind,
+                "amount": str(abs(t.amount)),
+                "status": t.status,
+                "description": t.meta.get("description") or DESCRIPTION_MAP.get(kind, "Transaction"),
+                "reference": t.reference,
+                "created_at": t.created_at,
+                # Optional extras for richer UI
+                "wallet_type": t.wallet.type,
+                "signed_amount": str(t.amount),
+            })
+
+        return Response({"results": rows})

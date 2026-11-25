@@ -52,7 +52,7 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "username", "phone", "email", "role",
                   "is_verified", "worker_profile", "client_profile",
-                  "date_joined"]
+                  "date_joined","default_currency"]
         read_only_fields = ["id", "role", "is_verified", "date_joined"]
 
 

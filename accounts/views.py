@@ -1,13 +1,19 @@
 from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-from django.utils import timezone
-from .serializers import RegisterSerializer, LoginSerializer, UserSerializer
+
 from accounts.permissions import IsAdminRole
-from .models import OTPCode
+from .models import OTPCode, Skill
+from .otp import issue_otp, verify_otp
+from .serializers import IssueOTPSerializer, VerifyOTPSerializer, SkillSerializer
+from .serializers import RegisterSerializer, LoginSerializer, UserSerializer
+
 User = get_user_model()
 
 
@@ -73,10 +79,6 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
-
-from .otp import issue_otp, verify_otp
-from .serializers import IssueOTPSerializer, VerifyOTPSerializer
-from django.core.exceptions import ValidationError as DjangoValidationError
 
 
 class IssueOTPView(APIView):
@@ -206,3 +208,103 @@ class AdminLookupOTPView(APIView):
             "purpose": otp.purpose,
             "attempts_so_far": otp.attempts,
         })
+
+
+class ProfileUpdateView(APIView):
+    """
+    PATCH /api/auth/profile/
+    Updates user fields + role-specific profile fields.
+
+    Client can update: email, phone, business_name
+    Worker can update: email, phone, full_name, id_number, mpesa_number, skill_ids
+    """
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        user = request.user
+        data = request.data
+
+        # --- User-level fields ---
+        if "email" in data:
+            user.email = data["email"]
+        if "phone" in data:
+            if data["phone"] and User.objects.filter(phone=data["phone"]).exclude(pk=user.pk).exists():
+                return Response(
+                    {"error": ["This phone is already in use"]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.phone = data["phone"] or None
+        if "default_currency" in data:
+            user.default_currency = data["default_currency"]
+        user.save()
+
+        # --- Role-specific fields ---
+        if user.role == "client" and hasattr(user, "client_profile"):
+            cp = user.client_profile
+            if "business_name" in data:
+                cp.business_name = data["business_name"]
+            cp.save()
+
+        elif user.role == "worker" and hasattr(user, "worker_profile"):
+            wp = user.worker_profile
+
+            if "full_name" in data:
+                wp.full_name = data["full_name"]
+            if "id_number" in data:
+                wp.id_number = data["id_number"]
+            if "mpesa_number" in data:
+                wp.mpesa_number = data["mpesa_number"]
+
+            wp.save()
+
+            # Skills: expect a list of skill IDs
+            if "skill_ids" in data:
+                skill_ids = data["skill_ids"]
+                if isinstance(skill_ids, list):
+                    from accounts.models import Skill
+                    valid = Skill.objects.filter(id__in=skill_ids).values_list("id", flat=True)
+                    wp.skills.set(valid)
+
+        # Return the updated user via existing serializer
+        from .serializers import UserSerializer
+        return Response(UserSerializer(user).data)
+
+
+class PasswordChangeView(APIView):
+    """POST /api/auth/password/change/"""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        old_password = request.data.get("old_password")
+        new_password = request.data.get("new_password")
+
+        if not old_password or not new_password:
+            return Response(
+                {"error": ["Both old_password and new_password are required"]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not request.user.check_password(old_password):
+            return Response(
+                {"error": ["Current password is incorrect"]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_password(new_password, user=request.user)
+        except DjangoValidationError as e:
+            return Response({"error": e.messages}, status=status.HTTP_400_BAD_REQUEST)
+
+        request.user.set_password(new_password)
+        request.user.save()
+        return Response({"ok": True, "message": "Password updated"})
+
+
+class SkillListView(APIView):
+    """GET /api/skills/ — public, cached."""
+    permission_classes = []
+    authentication_classes = []
+
+    def get(self, request):
+        skills = Skill.objects.all().order_by("name")
+        return Response(SkillSerializer(skills, many=True).data)

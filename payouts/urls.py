@@ -1,7 +1,7 @@
 from django.urls import path
 
 from .views import WithdrawalCreateView, WithdrawalListView, MpesaCallbackView, PaystackInitiateView, \
-    PaystackWebhookView, WalletView
+    PaystackWebhookView, WalletView, TransactionsView
 
 urlpatterns = [
     path("withdrawals/", WithdrawalCreateView.as_view(), name="withdrawal-create"),
@@ -10,4 +10,6 @@ urlpatterns = [
     path("paystack/initiate/", PaystackInitiateView.as_view()),
     path("paystack/webhook/", PaystackWebhookView.as_view()),
     path("wallet/", WalletView.as_view(), name="wallet-detail"),
+    path("transactions/", TransactionsView.as_view(), name="transactions"),
+
 ]

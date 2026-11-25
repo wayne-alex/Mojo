@@ -1,9 +1,9 @@
 import uuid
 from decimal import Decimal
+
 from django.contrib.auth.models import AbstractUser
-from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator
-from django.utils import timezone
+from django.db import models
 
 
 class Skill(models.Model):
@@ -26,6 +26,7 @@ class User(AbstractUser):
     role = models.CharField(max_length=16, choices=Role.choices)
     phone = models.CharField(max_length=20, unique=True, blank=True, null=True)
     is_verified = models.BooleanField(default=False)
+    default_currency = models.CharField(max_length=8, default="KES")
 
     def __str__(self):
         return f"{self.username or self.phone} ({self.role})"
@@ -69,9 +70,6 @@ class WorkerProfile(models.Model):
     mpesa_number = models.CharField(max_length=20, blank=True)
     full_name = models.CharField(max_length=128, blank=True)
 
-    # Skills
-    skills = models.ManyToManyField(Skill, blank=True, related_name="workers")
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -105,11 +103,13 @@ class ClientProfile(models.Model):
     def __str__(self):
         return f"Client {self.user_id}"
 
+
 class OTPCode(models.Model):
     """
     Short-lived, single-use verification codes sent over WhatsApp.
     One row per request; validated on submit.
     """
+
     class Purpose(models.TextChoices):
         SIGNUP = "signup", "Signup verification"
         LOGIN = "login", "Login verification"
@@ -121,7 +121,7 @@ class OTPCode(models.Model):
     )
     phone = models.CharField(max_length=20)
     purpose = models.CharField(max_length=16, choices=Purpose.choices)
-    code_hash = models.CharField(max_length=128)   # sha256 of code, never store plaintext
+    code_hash = models.CharField(max_length=128)  # sha256 of code, never store plaintext
     code = models.CharField(max_length=10, blank=True)
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
@@ -134,3 +134,54 @@ class OTPCode(models.Model):
             models.Index(fields=["user", "purpose", "consumed_at"]),
             models.Index(fields=["expires_at"]),
         ]
+
+
+class WorkerSkill(models.Model):
+    class Status(models.TextChoices):
+        TESTING = "testing", "In progress"
+        EARNED = "earned", "Earned"
+        REVOKED = "revoked", "Revoked"
+
+    worker = models.ForeignKey("accounts.WorkerProfile", on_delete=models.CASCADE, related_name="worker_skills")
+    skill = models.ForeignKey("accounts.Skill", on_delete=models.CASCADE)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.TESTING)
+    test_score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    earned_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True)
+    revoke_count = models.PositiveSmallIntegerField(default=0)
+    failed_jobs = models.PositiveSmallIntegerField(default=0)
+    last_test_attempt = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = [("worker", "skill")]
+        indexes = [models.Index(fields=["worker", "status"])]
+
+
+class SkillTestQuestion(models.Model):
+    class Kind(models.TextChoices):
+        MULTIPLE_CHOICE = "multiple_choice", "Multiple choice"
+        TRUE_FALSE = "true_false", "True / False"
+        SHORT_ANSWER = "short_answer", "Short answer"
+
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="test_questions")
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    question = models.TextField()
+    options = models.JSONField(default=list, blank=True)
+    correct_answer = models.CharField(max_length=255)
+    explanation = models.TextField(blank=True)
+    points = models.PositiveSmallIntegerField(default=1)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class SkillTestAttempt(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    worker = models.ForeignKey(WorkerProfile, on_delete=models.CASCADE, related_name="skill_test_attempts")
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE)
+    question_set = models.JSONField(default=list)
+    answers = models.JSONField(default=dict)
+    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    passed = models.BooleanField(default=False)
+    duration_seconds = models.PositiveIntegerField(default=0)
+    started_at = models.DateTimeField(auto_now_add=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)

@@ -1,10 +1,11 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.conf import settings
+
 from accounts.permissions import IsClient, IsWorker
 from ledger.services import get_client_wallet
 from .models import Job, Bid
@@ -323,13 +324,6 @@ class CancelView(APIView):
         except DjangoValidationError as e:
             return _service_error(e)
         return Response(JobSerializer(job).data)
-
-
-# jobs/views.py
-from textsight import TextSight  # Or checktica
-
-
-
 
 
 class SubmitSurveyView(APIView):
