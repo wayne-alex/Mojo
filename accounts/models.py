@@ -8,12 +8,91 @@ from django.db import models
 
 class Skill(models.Model):
     name = models.CharField(max_length=64, unique=True)
+    description = models.TextField(blank=True)
+
+    # Test configuration
+    test_question_count = models.PositiveSmallIntegerField(default=10)
+    test_pass_pct = models.PositiveSmallIntegerField(default=70)
+    test_time_limit_seconds = models.PositiveIntegerField(default=600)  # 10 min
+    test_cooldown_hours = models.PositiveIntegerField(default=168)  # 7 days
 
     class Meta:
         ordering = ["name"]
 
     def __str__(self):
         return self.name
+
+
+class SkillTestQuestion(models.Model):
+    class Kind(models.TextChoices):
+        MULTIPLE_CHOICE = "multiple_choice", "Multiple choice"
+        TRUE_FALSE = "true_false", "True / False"
+        SHORT_ANSWER = "short_answer", "Short answer"
+
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="test_questions")
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    question = models.TextField()
+    options = models.JSONField(default=list)
+    correct_answer_index = models.PositiveSmallIntegerField(default=0)
+    placeholders = models.JSONField(default=dict, blank=True)
+    explanation = models.TextField(blank=True)
+    points = models.PositiveSmallIntegerField(default=1)
+    per_question_seconds = models.PositiveSmallIntegerField(default=60)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.skill.name}: {self.question[:50]}"
+
+
+class WorkerSkill(models.Model):
+    class Status(models.TextChoices):
+        TESTING = "testing", "In progress"
+        EARNED = "earned", "Earned"
+        REVOKED = "revoked", "Revoked"
+
+    worker = models.ForeignKey(
+        "accounts.WorkerProfile", on_delete=models.CASCADE,
+        related_name="worker_skills",
+    )
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.TESTING)
+    test_score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    earned_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoke_reason = models.TextField(blank=True)
+    revoke_count = models.PositiveSmallIntegerField(default=0)
+    failed_jobs = models.PositiveSmallIntegerField(default=0)
+    last_test_attempt = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = [("worker", "skill")]
+        indexes = [models.Index(fields=["worker", "status"])]
+
+    def __str__(self):
+        return f"{self.worker.user_id} · {self.skill.name} · {self.status}"
+
+
+class SkillTestAttempt(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    worker = models.ForeignKey(
+        "accounts.WorkerProfile", on_delete=models.CASCADE,
+        related_name="skill_test_attempts",
+    )
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE)
+    served_questions = models.JSONField(default=list)
+    answers = models.JSONField(default=dict)
+    answer_times = models.JSONField(default=dict)
+    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    passed = models.BooleanField(default=False)
+    started_at = models.DateTimeField(auto_now_add=True)
+    deadline_at = models.DateTimeField()
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    total_time_seconds = models.PositiveIntegerField(default=0)
+    flagged_for_speed = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-started_at"]
 
 
 class User(AbstractUser):
@@ -55,6 +134,8 @@ class WorkerProfile(models.Model):
         max_digits=5, decimal_places=2, default=Decimal("0.00"),
         validators=[MinValueValidator(0), MaxValueValidator(100)],
     )
+    skills = models.ManyToManyField(Skill, blank=True, related_name="workers")
+
 
     # Counters
     completed_jobs = models.PositiveIntegerField(default=0)
@@ -134,54 +215,3 @@ class OTPCode(models.Model):
             models.Index(fields=["user", "purpose", "consumed_at"]),
             models.Index(fields=["expires_at"]),
         ]
-
-
-class WorkerSkill(models.Model):
-    class Status(models.TextChoices):
-        TESTING = "testing", "In progress"
-        EARNED = "earned", "Earned"
-        REVOKED = "revoked", "Revoked"
-
-    worker = models.ForeignKey("accounts.WorkerProfile", on_delete=models.CASCADE, related_name="worker_skills")
-    skill = models.ForeignKey("accounts.Skill", on_delete=models.CASCADE)
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.TESTING)
-    test_score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
-    earned_at = models.DateTimeField(null=True, blank=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-    revoke_reason = models.TextField(blank=True)
-    revoke_count = models.PositiveSmallIntegerField(default=0)
-    failed_jobs = models.PositiveSmallIntegerField(default=0)
-    last_test_attempt = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        unique_together = [("worker", "skill")]
-        indexes = [models.Index(fields=["worker", "status"])]
-
-
-class SkillTestQuestion(models.Model):
-    class Kind(models.TextChoices):
-        MULTIPLE_CHOICE = "multiple_choice", "Multiple choice"
-        TRUE_FALSE = "true_false", "True / False"
-        SHORT_ANSWER = "short_answer", "Short answer"
-
-    skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="test_questions")
-    kind = models.CharField(max_length=24, choices=Kind.choices)
-    question = models.TextField()
-    options = models.JSONField(default=list, blank=True)
-    correct_answer = models.CharField(max_length=255)
-    explanation = models.TextField(blank=True)
-    points = models.PositiveSmallIntegerField(default=1)
-    active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-class SkillTestAttempt(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    worker = models.ForeignKey(WorkerProfile, on_delete=models.CASCADE, related_name="skill_test_attempts")
-    skill = models.ForeignKey(Skill, on_delete=models.CASCADE)
-    question_set = models.JSONField(default=list)
-    answers = models.JSONField(default=dict)
-    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
-    passed = models.BooleanField(default=False)
-    duration_seconds = models.PositiveIntegerField(default=0)
-    started_at = models.DateTimeField(auto_now_add=True)
-    submitted_at = models.DateTimeField(null=True, blank=True)

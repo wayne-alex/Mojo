@@ -20,7 +20,6 @@ class WorkerProfileAdmin(admin.ModelAdmin):
                     "completion_rate", "completed_jobs", "fraud_flag")
     list_filter = ("level", "fraud_flag")
     search_fields = ("user__username", "user__phone", "full_name")
-    filter_horizontal = ("skills",)
     readonly_fields = ("created_at", "updated_at")
 
 
