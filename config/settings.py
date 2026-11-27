@@ -8,10 +8,9 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
-DEBUG = False
-ALLOWED_HOSTS = ['.vercel.app']
+DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 
-# --- Vercel adds *.vercel.app dynamically; allow it ---
+ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 if not DEBUG:
     ALLOWED_HOSTS += [".vercel.app"]
 
@@ -38,9 +37,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
-    'django.middleware.security.SecurityMiddleware',
+    "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
-    'whitenoise.middleware.WhiteNoiseMiddleware',
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -101,7 +99,8 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
@@ -125,7 +124,6 @@ MOJO_PASS_TIERS = [
     {"name": "xl", "min_budget": "200.01", "max_budget": "999999", "pass_cost": 5},
 ]
 
-# --- Vercel Cron auth token ---
 CRON_SECRET = os.getenv("CRON_SECRET", "")
 
 SIMPLE_JWT = {
@@ -142,35 +140,34 @@ WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_PUBLIC_KEY = os.getenv("PAYSTACK_PUBLIC_KEY", "")
 PASS_PRICE_KES = os.getenv("PASS_PRICE_KES", "10")
-
 PAYSTACK_CALLBACK_URL = os.getenv(
     "PAYSTACK_CALLBACK_URL",
     "http://localhost:3000/wallet/callback",
 )
-STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
-MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
 
-CSRF_TRUSTED_ORIGINS = ['https://*.vercel.app']
+CSRF_TRUSTED_ORIGINS = ["https://*.vercel.app"]
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://mojo-limited.vercel.app",
+]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://mojo-limited[a-z0-9-]*\.vercel\.app$",
 ]
 CORS_ALLOW_CREDENTIALS = True
 
-# Supabase Storage Config
-SUPABASE_URL = os.getenv('SUPABASE_URL')
-SUPABASE_KEY = os.getenv('SUPABASE_KEY')
-SUPABASE_BUCKET = 'mojo-files'
+# --- Supabase Storage ---
+SUPABASE_URL = os.getenv("SUPABASE_URL", "")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
+SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "mojo-files")
 
 STORAGES = {
     "default": {
         "BACKEND": "django_supabase_storage.SupabaseMediaStorage",
     },
     "staticfiles": {
-        "BACKEND": "django_supabase_storage.SupabaseStaticStorage",
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 
@@ -178,4 +175,3 @@ STORAGES = {
 AI_CHECK_PRICE_KES = int(os.getenv("AI_CHECK_PRICE_KES", "10"))
 AI_DETECTION_PROVIDER = os.getenv("AI_DETECTION_PROVIDER", "fake")
 AI_DETECTION_API_KEY = os.getenv("AI_DETECTION_API_KEY", "")
-
